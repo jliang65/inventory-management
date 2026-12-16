@@ -7,20 +7,26 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -35,11 +41,17 @@ class SmokeIntegrationTest {
         .withUsername("inventory_user")
         .withPassword("inventory_password");
 
+    @Container
+    static GenericContainer<?> redis = new GenericContainer<>("redis:7.4-alpine")
+        .withExposedPorts(6379);
+
     @DynamicPropertySource
     static void registerProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
+        registry.add("spring.data.redis.host", redis::getHost);
+        registry.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
         registry.add("security.jwt.secret",
             () -> "test-secret-key-that-is-long-enough-for-hs256-tests!");
         registry.add("security.jwt.expiration-seconds", () -> "3600");
@@ -50,6 +62,12 @@ class SmokeIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private RedisConnectionFactory redisConnectionFactory;
 
     private String adminToken;
 
@@ -282,6 +300,124 @@ class SmokeIntegrationTest {
         );
     }
 
+    @Test
+    void firstGet_storesProductInRedis() throws Exception {
+        long productId = createProduct("CGET-" + UUID.randomUUID(), "Cached Product", 1L);
+
+        mockMvc.perform(get("/api/products/" + productId)
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("Cached Product"));
+
+        assertThat(cachedProduct(productId)).contains("Cached Product");
+    }
+
+    @Test
+    void secondGet_returnsCachedProductWithoutAnotherDatabaseLookup() throws Exception {
+        long productId = createProduct("CHIT-" + UUID.randomUUID(), "Cached Name", 1L);
+        getProduct(productId);
+
+        jdbcTemplate.update(
+            "UPDATE products SET name = ? WHERE id = ?",
+            "Name Changed In Database",
+            productId);
+
+        mockMvc.perform(get("/api/products/" + productId)
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("Cached Name"));
+    }
+
+    @Test
+    void updateProduct_evictsCachedProduct() throws Exception {
+        String sku = "CUPD-" + UUID.randomUUID();
+        long productId = createProduct(sku, "Before Update", 1L);
+        getProduct(productId);
+
+        mockMvc.perform(put("/api/products/" + productId)
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "sku": "%s",
+                      "name": "After Update",
+                      "unitPrice": 12.50,
+                      "supplierId": 1,
+                      "categoryId": 1
+                    }
+                    """.formatted(sku)))
+            .andExpect(status().isOk());
+
+        assertThat(cachedProduct(productId)).isNull();
+    }
+
+    @Test
+    void deleteProduct_evictsCachedProduct() throws Exception {
+        long productId = createProduct("CDEL-" + UUID.randomUUID(), "To Delete", 1L);
+        getProduct(productId);
+
+        mockMvc.perform(delete("/api/products/" + productId)
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isNoContent());
+
+        assertThat(cachedProduct(productId)).isNull();
+    }
+
+    @Test
+    void updateCategory_clearsProductCache() throws Exception {
+        long categoryId = createCategory("Cache Category " + UUID.randomUUID());
+        long productId = createProduct(
+            "CCAT-" + UUID.randomUUID(),
+            "Category Cached Product",
+            1L,
+            categoryId);
+        getProduct(productId);
+
+        mockMvc.perform(put("/api/categories/" + categoryId)
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "name": "Renamed %s"
+                    }
+                    """.formatted(UUID.randomUUID())))
+            .andExpect(status().isOk());
+
+        assertThat(cachedProduct(productId)).isNull();
+    }
+
+    @Test
+    void updateSupplier_clearsProductCache() throws Exception {
+        long supplierId = createSupplier("Cache Supplier " + UUID.randomUUID());
+        long productId = createProduct(
+            "CSUP-" + UUID.randomUUID(),
+            "Supplier Cached Product",
+            supplierId);
+        getProduct(productId);
+
+        mockMvc.perform(put("/api/suppliers/" + supplierId)
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "name": "Renamed %s"
+                    }
+                    """.formatted(UUID.randomUUID())))
+            .andExpect(status().isOk());
+
+        assertThat(cachedProduct(productId)).isNull();
+    }
+
+    @Test
+    void getMissingProduct_cachesNothing() throws Exception {
+        mockMvc.perform(get("/api/products/999999")
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.message").value("Product not found"));
+
+        assertThat(cachedProduct(999999)).isNull();
+    }
+
     private String login(String email, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -300,6 +436,10 @@ class SmokeIntegrationTest {
     }
 
     private long createProduct(String sku, String name, long supplierId) throws Exception {
+        return createProduct(sku, name, supplierId, 1L);
+    }
+
+    private long createProduct(String sku, String name, long supplierId, long categoryId) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/products")
                 .header("Authorization", "Bearer " + adminToken)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -309,13 +449,58 @@ class SmokeIntegrationTest {
                       "name": "%s",
                       "unitPrice": 12.50,
                       "supplierId": %d,
-                      "categoryId": 1
+                      "categoryId": %d
                     }
-                    """.formatted(sku, name, supplierId)))
+                    """.formatted(sku, name, supplierId, categoryId)))
             .andExpect(status().isCreated())
             .andReturn();
 
         return readId(result);
+    }
+
+    private long createCategory(String name) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/categories")
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "name": "%s"
+                    }
+                    """.formatted(name)))
+            .andExpect(status().isCreated())
+            .andReturn();
+
+        return readId(result);
+    }
+
+    private long createSupplier(String name) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/suppliers")
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "name": "%s"
+                    }
+                    """.formatted(name)))
+            .andExpect(status().isCreated())
+            .andReturn();
+
+        return readId(result);
+    }
+
+    private void getProduct(long productId) throws Exception {
+        mockMvc.perform(get("/api/products/" + productId)
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk());
+    }
+
+    private String cachedProduct(long productId) {
+        try (var connection = redisConnectionFactory.getConnection()) {
+            byte[] value = connection.stringCommands().get(
+                ("inventory:v1:productsById::" + productId).getBytes(StandardCharsets.UTF_8)
+            );
+            return value == null ? null : new String(value, StandardCharsets.UTF_8);
+        }
     }
 
     private int getInventoryQuantity(long productId, long locationId) throws Exception {

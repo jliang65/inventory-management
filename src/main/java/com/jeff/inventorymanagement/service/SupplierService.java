@@ -3,7 +3,9 @@ package com.jeff.inventorymanagement.service;
 import com.jeff.inventorymanagement.dto.SupplierDto;
 import com.jeff.inventorymanagement.entity.Supplier;
 import com.jeff.inventorymanagement.repository.SupplierRepository;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 import org.springframework.web.server.ResponseStatusException;
@@ -32,10 +34,14 @@ public class SupplierService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Supplier not found"));
     }
     
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public Supplier save(Supplier supplier) {
         return supplierRepository.save(supplier);
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public Supplier update(Long id, Supplier updatedSupplier) {
         Supplier target = findById(id);
         target.setName(updatedSupplier.getName());
@@ -47,6 +53,8 @@ public class SupplierService {
         return supplierRepository.save(target);
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public void deleteById(Long id) {
         if (!supplierRepository.existsById(id)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Supplier not found");
@@ -81,11 +89,15 @@ public class SupplierService {
         return toDto(findById(id));
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public SupplierDto saveFromDto(SupplierDto dto) {
         Supplier supplier = toEntity(dto);
         return toDto(save(supplier));
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public SupplierDto updateFromDto(Long id, SupplierDto dto) {
         Supplier target = findById(id);
         target.setName(dto.getName());

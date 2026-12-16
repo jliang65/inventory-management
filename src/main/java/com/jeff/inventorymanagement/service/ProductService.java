@@ -8,7 +8,10 @@ import com.jeff.inventorymanagement.entity.Supplier;
 import com.jeff.inventorymanagement.repository.CategoryRepository;
 import com.jeff.inventorymanagement.repository.ProductRepository;
 import com.jeff.inventorymanagement.repository.SupplierRepository;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Map;
 
@@ -48,6 +51,8 @@ public class ProductService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", key = "#result.id")
     public Product save(Product product) {
         if (productRepository.existsBySku(product.getSku())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "SKU already exists");
@@ -55,6 +60,8 @@ public class ProductService {
         return productRepository.save(product);
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", key = "#p0")
     public Product update(Long id, Product updatedProduct) {
         Product target = findById(id);
         
@@ -74,6 +81,8 @@ public class ProductService {
         return productRepository.save(target);
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", key = "#p0")
     public void delete(Long id) {
         Product product = findById(id);
         productRepository.delete(product);
@@ -151,6 +160,7 @@ public class ProductService {
         return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), dbSort);
     }
 
+    @Cacheable(cacheNames = "productsById", key = "#p0")
     public ProductResponse findByIdAsResponse(Long id) {
         return toResponse(findById(id));
     }
@@ -163,6 +173,8 @@ public class ProductService {
         return toResponse(productRepository.save(product));
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", key = "#p0")
     public ProductResponse updateFromRequest(Long id, ProductRequest request) {
         Product target = findById(id);
         

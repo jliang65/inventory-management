@@ -2,7 +2,9 @@ package com.jeff.inventorymanagement.service;
 
 import com.jeff.inventorymanagement.entity.Category;
 import com.jeff.inventorymanagement.repository.CategoryRepository;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 import org.springframework.web.server.ResponseStatusException;
@@ -30,6 +32,8 @@ public class CategoryService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found"));
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public Category save(Category category) {
         if (categoryRepository.existsByName(category.getName())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Category name already exists");
@@ -37,6 +41,8 @@ public class CategoryService {
         return categoryRepository.save(category);
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public Category update(Long id, Category updatedCategory) {
         Category target = findById(id);
         
@@ -50,6 +56,8 @@ public class CategoryService {
         return categoryRepository.save(target);
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public void delete(Long id) {
         Category category = findById(id);
         categoryRepository.delete(category);
@@ -72,6 +80,8 @@ public class CategoryService {
         return toDto(findById(id));
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public CategoryDto saveFromDto(CategoryDto dto) {
         Category category = toEntity(dto);
         return toDto(save(category));
@@ -83,6 +93,8 @@ public class CategoryService {
             .toList();
     }
 
+    @Transactional
+    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public CategoryDto updateFromDto(Long id, CategoryDto dto) {
         Category target = findById(id);
         

@@ -18,6 +18,7 @@ Requires Java 17+ and Docker (for Compose / tests).
 - Java 17, Spring Boot 3.4
 - Spring Security (JWT), Spring Data JPA
 - PostgreSQL 16, Flyway
+- Redis 7.4 and Spring Cache. Product lookups by id (`productsById`) are cached in Redis
 - springdoc-openapi (Swagger)
 - Testcontainers for integration tests
 - Docker Compose
@@ -47,6 +48,7 @@ docker compose up --build
 - API: [http://localhost:8080](http://localhost:8080)
 - Swagger: [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
 - Postgres: localhost:5433
+- Redis: localhost:6380
 
 To stop and wipe the database volume:
 
@@ -87,11 +89,15 @@ API details are in Swagger — not listed here.
 
 ## Local development
 
-Start only Postgres:
+Start Postgres and Redis:
 
 ```bash
-docker compose up postgres
+docker compose up postgres redis
 ```
+
+Redis from Compose is published on `localhost:6380`. The `local` profile uses that host and port from `application.properties`.
+
+If Redis is already running on this machine, set the port to `6379` in `application-local.properties`. That overrides `6380`.
 
 Create `src/main/resources/application-local.properties`:
 
@@ -101,6 +107,9 @@ spring.datasource.username=inventory_user
 spring.datasource.password=inventory_password
 
 security.jwt.secret=replace-with-a-long-random-secret
+
+# Uncomment when Redis is running on this machine instead of Compose
+# spring.data.redis.port=6379
 ```
 
 Then run:

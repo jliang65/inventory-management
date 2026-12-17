@@ -329,10 +329,41 @@ class SmokeIntegrationTest {
     }
 
     @Test
-    void updateProduct_evictsCachedProduct() throws Exception {
+    void updateProduct_storesUpdatedProductInCache() throws Exception {
         String sku = "CUPD-" + UUID.randomUUID();
         long productId = createProduct(sku, "Before Update", 1L);
         getProduct(productId);
+
+        updateProduct(productId, sku, "After Update");
+
+        assertThat(cachedProduct(productId)).contains("After Update");
+    }
+
+    @Test
+    void getAfterUpdate_returnsCachedProductWithoutAnotherDatabaseLookup() throws Exception {
+        String sku = "CAFTER-" + UUID.randomUUID();
+        long productId = createProduct(sku, "Before Update", 1L);
+        updateProduct(productId, sku, "After Update");
+
+        jdbcTemplate.update(
+            "UPDATE products SET name = ? WHERE id = ?",
+            "Name Changed In Database",
+            productId);
+
+        mockMvc.perform(get("/api/products/" + productId)
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("After Update"));
+    }
+
+    @Test
+    void failedUpdate_leavesCachedProductUnchanged() throws Exception {
+        String sku = "CFAIL-" + UUID.randomUUID();
+        long productId = createProduct(sku, "Stays Cached", 1L);
+        getProduct(productId);
+
+        String takenSku = "CTAKEN-" + UUID.randomUUID();
+        createProduct(takenSku, "Other Product", 1L);
 
         mockMvc.perform(put("/api/products/" + productId)
                 .header("Authorization", "Bearer " + adminToken)
@@ -340,15 +371,15 @@ class SmokeIntegrationTest {
                 .content("""
                     {
                       "sku": "%s",
-                      "name": "After Update",
+                      "name": "Should Not Be Cached",
                       "unitPrice": 12.50,
                       "supplierId": 1,
                       "categoryId": 1
                     }
-                    """.formatted(sku)))
-            .andExpect(status().isOk());
+                    """.formatted(takenSku)))
+            .andExpect(status().isConflict());
 
-        assertThat(cachedProduct(productId)).isNull();
+        assertThat(cachedProduct(productId)).contains("Stays Cached");
     }
 
     @Test
@@ -364,7 +395,7 @@ class SmokeIntegrationTest {
     }
 
     @Test
-    void updateCategory_clearsProductCache() throws Exception {
+    void updateCategory_updatesCachedProduct() throws Exception {
         long categoryId = createCategory("Cache Category " + UUID.randomUUID());
         long productId = createProduct(
             "CCAT-" + UUID.randomUUID(),
@@ -373,21 +404,22 @@ class SmokeIntegrationTest {
             categoryId);
         getProduct(productId);
 
+        String renamed = "Renamed " + UUID.randomUUID();
         mockMvc.perform(put("/api/categories/" + categoryId)
                 .header("Authorization", "Bearer " + adminToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                     {
-                      "name": "Renamed %s"
+                      "name": "%s"
                     }
-                    """.formatted(UUID.randomUUID())))
+                    """.formatted(renamed)))
             .andExpect(status().isOk());
 
-        assertThat(cachedProduct(productId)).isNull();
+        assertThat(cachedProduct(productId)).contains(renamed);
     }
 
     @Test
-    void updateSupplier_clearsProductCache() throws Exception {
+    void updateSupplier_updatesCachedProduct() throws Exception {
         long supplierId = createSupplier("Cache Supplier " + UUID.randomUUID());
         long productId = createProduct(
             "CSUP-" + UUID.randomUUID(),
@@ -395,17 +427,18 @@ class SmokeIntegrationTest {
             supplierId);
         getProduct(productId);
 
+        String renamed = "Renamed " + UUID.randomUUID();
         mockMvc.perform(put("/api/suppliers/" + supplierId)
                 .header("Authorization", "Bearer " + adminToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                     {
-                      "name": "Renamed %s"
+                      "name": "%s"
                     }
-                    """.formatted(UUID.randomUUID())))
+                    """.formatted(renamed)))
             .andExpect(status().isOk());
 
-        assertThat(cachedProduct(productId)).isNull();
+        assertThat(cachedProduct(productId)).contains(renamed);
     }
 
     @Test
@@ -491,6 +524,22 @@ class SmokeIntegrationTest {
     private void getProduct(long productId) throws Exception {
         mockMvc.perform(get("/api/products/" + productId)
                 .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk());
+    }
+
+    private void updateProduct(long productId, String sku, String name) throws Exception {
+        mockMvc.perform(put("/api/products/" + productId)
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "sku": "%s",
+                      "name": "%s",
+                      "unitPrice": 12.50,
+                      "supplierId": 1,
+                      "categoryId": 1
+                    }
+                    """.formatted(sku, name)))
             .andExpect(status().isOk());
     }
 

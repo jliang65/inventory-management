@@ -1,11 +1,18 @@
 package com.jeff.inventorymanagement.service;
 
+import java.util.List;
+import java.util.Objects;
+
+import com.jeff.inventorymanagement.dto.ProductResponse;
 import com.jeff.inventorymanagement.entity.Category;
+import com.jeff.inventorymanagement.entity.Product;
 import com.jeff.inventorymanagement.repository.CategoryRepository;
+import com.jeff.inventorymanagement.repository.ProductRepository;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import java.util.List;
 
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
@@ -15,10 +22,18 @@ import com.jeff.inventorymanagement.dto.CategoryDto;
 
 @Service
 public class CategoryService {
-    private final CategoryRepository categoryRepository;
+    private static final String PRODUCTS_BY_ID_CACHE = "productsById";
 
-    public CategoryService(CategoryRepository categoryRepository) {
+    private final CategoryRepository categoryRepository;
+    private final ProductRepository productRepository;
+    private final CacheManager cacheManager;
+
+    public CategoryService(CategoryRepository categoryRepository,
+                           ProductRepository productRepository,
+                           CacheManager cacheManager) {
         this.categoryRepository = categoryRepository;
+        this.productRepository = productRepository;
+        this.cacheManager = cacheManager;
     }
     
     // Add methods like findAll(), findById(), save(), deleteById()
@@ -94,16 +109,35 @@ public class CategoryService {
     }
 
     @Transactional
-    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public CategoryDto updateFromDto(Long id, CategoryDto dto) {
         Category target = findById(id);
-        
-        if (!target.getName().equals(dto.getName()) 
-                && categoryRepository.existsByName(dto.getName())) {
+        boolean categoryNameChanged = !Objects.equals(target.getName(), dto.getName());
+
+        if (categoryNameChanged && categoryRepository.existsByName(dto.getName())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Category name already exists");
         }
-        
+
         target.setName(dto.getName());
-        return toDto(categoryRepository.save(target));
+        Category saved = categoryRepository.save(target);
+        if (categoryNameChanged) {
+            updateCachedCategoryName(saved);
+        }
+        return toDto(saved);
+    }
+
+    private void updateCachedCategoryName(Category category) {
+        Cache cache = cacheManager.getCache(PRODUCTS_BY_ID_CACHE);
+        if (cache == null) {
+            return;
+        }
+
+        for (Product product : productRepository.findByCategoryId(category.getId())) {
+            ProductResponse cached = cache.get(product.getId(), ProductResponse.class);
+            if (cached == null) {
+                continue;
+            }
+            cached.setCategoryName(category.getName());
+            cache.put(product.getId(), cached);
+        }
     }
 }

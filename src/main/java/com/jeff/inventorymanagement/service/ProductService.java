@@ -9,6 +9,7 @@ import com.jeff.inventorymanagement.repository.CategoryRepository;
 import com.jeff.inventorymanagement.repository.ProductRepository;
 import com.jeff.inventorymanagement.repository.SupplierRepository;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -174,7 +175,7 @@ public class ProductService {
     }
 
     @Transactional
-    @CacheEvict(cacheNames = "productsById", key = "#p0")
+    @CachePut(cacheNames = "productsById", key = "#p0")
     public ProductResponse updateFromRequest(Long id, ProductRequest request) {
         Product target = findById(id);
         

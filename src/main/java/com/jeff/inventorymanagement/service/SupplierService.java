@@ -1,22 +1,37 @@
 package com.jeff.inventorymanagement.service;
 
+import java.util.List;
+import java.util.Objects;
+
+import com.jeff.inventorymanagement.dto.ProductResponse;
 import com.jeff.inventorymanagement.dto.SupplierDto;
+import com.jeff.inventorymanagement.entity.Product;
 import com.jeff.inventorymanagement.entity.Supplier;
+import com.jeff.inventorymanagement.repository.ProductRepository;
 import com.jeff.inventorymanagement.repository.SupplierRepository;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import java.util.List;
 
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
 @Service
 public class SupplierService {
-    private final SupplierRepository supplierRepository;
+    private static final String PRODUCTS_BY_ID_CACHE = "productsById";
 
-    public SupplierService(SupplierRepository supplierRepository) {
+    private final SupplierRepository supplierRepository;
+    private final ProductRepository productRepository;
+    private final CacheManager cacheManager;
+
+    public SupplierService(SupplierRepository supplierRepository,
+                           ProductRepository productRepository,
+                           CacheManager cacheManager) {
         this.supplierRepository = supplierRepository;
+        this.productRepository = productRepository;
+        this.cacheManager = cacheManager;
     }
 
     public List<Supplier> findAll() {
@@ -97,15 +112,35 @@ public class SupplierService {
     }
 
     @Transactional
-    @CacheEvict(cacheNames = "productsById", allEntries = true)
     public SupplierDto updateFromDto(Long id, SupplierDto dto) {
         Supplier target = findById(id);
+        boolean supplierNameChanged = !Objects.equals(target.getName(), dto.getName());
         target.setName(dto.getName());
         target.setContactName(dto.getContactName());
         target.setEmail(dto.getEmail());
         target.setPhone(dto.getPhone());
         target.setAddress(dto.getAddress());
         target.setActive(dto.getActive());
-        return toDto(supplierRepository.save(target));
+        Supplier saved = supplierRepository.save(target);
+        if (supplierNameChanged) {
+            updateCachedSupplierName(saved);
+        }
+        return toDto(saved);
+    }
+
+    private void updateCachedSupplierName(Supplier supplier) {
+        Cache cache = cacheManager.getCache(PRODUCTS_BY_ID_CACHE);
+        if (cache == null) {
+            return;
+        }
+
+        for (Product product : productRepository.findBySupplierId(supplier.getId())) {
+            ProductResponse cached = cache.get(product.getId(), ProductResponse.class);
+            if (cached == null) {
+                continue;
+            }
+            cached.setSupplierName(supplier.getName());
+            cache.put(product.getId(), cached);
+        }
     }
 }

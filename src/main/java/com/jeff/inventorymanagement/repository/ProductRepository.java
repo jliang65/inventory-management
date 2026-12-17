@@ -1,5 +1,7 @@
 package com.jeff.inventorymanagement.repository;
 
+import java.util.List;
+
 import com.jeff.inventorymanagement.entity.Product;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -10,6 +12,10 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Long> {
     boolean existsBySku(String sku);
+
+    List<Product> findBySupplierId(Long supplierId);
+
+    List<Product> findByCategoryId(Long categoryId);
 
     @Query(value = """
         SELECT p.* FROM products p
